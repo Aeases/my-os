@@ -1,0 +1,17 @@
+diff --git a/crates/polkit-agent/src/main.rs b/crates/polkit-agent/src/main.rs
+index 0c79b86..025e312 100644
+--- a/crates/polkit-agent/src/main.rs
++++ b/crates/polkit-agent/src/main.rs
+@@ -112,9 +112,10 @@ async fn converse(
+     let mut stdin = child.stdin.take()?;
+     let mut lines = BufReader::new(child.stdout.take()?).lines();
+ 
++    let tool = action_id == "com.zane.tool-pkexec";
+     let start = Update::Start {
+-        title: "Authentication required".to_owned(),
+-        message,
++        title: if tool { "Tool Use" } else { "Authentication required" }.to_owned(),
++        message: if tool { message.replacen("/usr/local/libexec/tool-pkexec-run ", "", 1).replacen("/usr/libexec/tool-pkexec-run ", "", 1) } else { message },
+         action_id,
+     };
+     let outcome = if send(&mut stdin, &start).await.is_ok() {

@@ -1,0 +1,11 @@
+id          = "local/egpu"
+name        = "eGPU Indicator"
+version     = "1.0.0"
+plugin_api  = 3
+author      = "local"
+description = "Uses switcherooctl to figure out when a eGPU is connected and display that it is"
+dependencies = ["switcheroo-control"]
+
+[[widget]]
+id    = "egpu"
+entry = "widget.luau"

@@ -13,14 +13,14 @@ modules:
       - papirus-folders.sh # change default papirus folder theme
       - pixora.sh # pixora icon theme (Hyprland session)
       - netmuxd.sh # iPhone access over Wi-Fi
-      - upstream-binaries.sh # wayscriber, DeepFilterNet, Helium, JetBrainsMonoNL Nerd Font, Discord
+      - upstream-binaries.sh # download things that dont have COPR
       - skel.sh # empty /etc/skel, zsh as default shell
       - zsh-plugins.sh # bake the skel .zshrc's plugins into /usr/share/zsh/plugins
       - nautilus-open-any-terminal.sh # Nautilus "Open in Terminal" -> kitty
 
   - type: brew
-    nofile-limits: true # increase nofile limits
-    brew-analytics: false # disable telemetry
+    nofile-limits: true
+    brew-analytics: false
     # dev tools: /usr/share/aeases-os/Brewfile, installed per user by `dev-setup`
 
   - type: files

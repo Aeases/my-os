@@ -1,0 +1,81 @@
+[shell]
+clipboard_enabled = false
+clipboard_keep_from_closed_apps = false # otherwise it still re-claims the selection when apps exit
+clipboard_auto_paste = "off"
+offline_mode      = true
+
+[shell.keyboard_layout.custom_labels]
+"Keyboard - English (US)" = "English"
+
+[plugins]
+enabled     = ["local/egpu"]
+auto_update = "none"
+
+[[plugins.source]]
+name     = "desktop-os"
+kind     = "path"
+location = "/usr/share/noctalia/plugins"
+
+[theme.templates]
+enable_builtin_templates   = false
+enable_community_templates = false
+
+[bar.main]
+margin_ends = 0
+radius = 0
+concave_edge_corners = false
+compositor_blur = false
+shadow = false
+start  = ["workspaces"]
+center = []
+end    = ["privacy", "group:status", "clock", "tray", "control-center", "session"]
+
+[[bar.main.capsule_group]]
+id      = "status"
+members = ["volume", "egpu", "network", "bluetooth", "battery"]
+padding = 8.0
+widget_spacing = 10
+
+[widget.workspaces]
+style = "minimal"
+capsule_radius = 4
+
+[widget.egpu] # egpu status icon (shows if connected)
+type = "local/egpu:egpu"
+
+[widget.tray]
+hidden = ["wayscriber"]
+drawer = true
+
+[widget.privacy]
+hide_inactive = true
+
+[widget.network]
+show_label = false
+
+[wallpaper]
+enabled = false
+
+[desktop_widgets]
+enabled = false
+
+[notification]
+enable_daemon = false
+
+[idle]
+behavior_order = ["lock", "screen-off", "lock-and-suspend"]
+
+[idle.behavior.lock]
+timeout = 600
+action = "lock"
+
+[idle.behavior.screen-off]
+timeout = 660
+action = "screen_off"
+
+[idle.behavior.lock-and-suspend]
+timeout = 900
+action = "lock_and_suspend"
+
+[lockscreen]
+blurred_desktop = true

@@ -88,7 +88,9 @@ modules:
         - zoxide # smart cd
         - zsh-autosuggestions 
         - nautilus # file manager
-        - nautilus-python # for nautilus-open-any-terminal.sh and Open in Code
+        - nautilus-python # for nautilus-open-any-terminal.sh, Open in Code and AppImage icons
+        - papers-thumbnailer # PDF/comic thumbnails, without the Papers app
+        - gnome-font-viewer # font thumbnails
         - kitty # terminal (Nautilus' "Open in Terminal" too)
         - xdg-terminal-exec # make terminal programs open in a default terminal
         - eza # better ls
