@@ -33,9 +33,14 @@ install -Dm755 wl-clip-persist/target/release/wl-clip-persist -t "$OUT/usr/bin"
 
 dnf -y install --setopt=install_weak_deps=False libxkbcommon-x11-devel fontconfig-devel systemd-devel
 fetch https://github.com/phisch/psst.git v0.2.0 psst
-git -C psst apply "$PATCHES/psst-action-theme.patch"
+git -C psst apply "$PATCHES/psst-action-theme.patch" "$PATCHES/psst-tool-prompt.patch"
 cargo build --locked --release --manifest-path psst/Cargo.toml
 install -Dm755 psst/target/release/psst-{polkit-agent,keyring-prompter,pinentry} -t "$OUT/usr/bin"
+
+fetch https://github.com/Rikorose/DeepFilterNet.git v0.5.6 DeepFilterNet
+git -C DeepFilterNet apply "$PATCHES/deepfilternet-underrun-drain.patch"
+cargo build --locked --profile release-lto --manifest-path DeepFilterNet/Cargo.toml -p deep-filter-ladspa
+install -Dm755 DeepFilterNet/target/release-lto/libdeep_filter_ladspa.so -t "$OUT/usr/lib/ladspa"
 
 echo "discover-overlay==0.7.9 --hash=sha256:d7815ec315b4a69449bb21abd735369caf545db690ddcfed4eeb520ef027f820" > discover.txt
 pip install --root-user-action=ignore --no-deps --require-hashes --root "$OUT" --prefix /usr -r discover.txt
@@ -64,7 +69,7 @@ dnf -y install --setopt=install_weak_deps=False pam-devel stb_image_resize2-deve
         'pkgconfig(xkbcommon)'
 git init --quiet noctalia
 git -C noctalia fetch --quiet --depth 1 https://github.com/noctalia-dev/noctalia-shell.git \
-        273439338a50c51bdef105ba243175d7a914965a
+        b66af583a003a492b63e4c6fa6585a19e42bb094
 git -C noctalia checkout --quiet FETCH_HEAD
 git -C noctalia apply "$PATCHES/noctalia-local.patch"
 meson setup noctalia/build noctalia --prefix=/usr --buildtype=release -Dtests=disabled

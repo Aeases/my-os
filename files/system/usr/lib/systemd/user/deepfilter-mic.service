@@ -2,7 +2,7 @@
 Description=DeepFilterNet mic noise suppression (own PipeWire process)
 After=pipewire.service pipewire-session-manager.service
 BindsTo=pipewire.service
-StartLimitIntervalSec=0 # Always restart
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple

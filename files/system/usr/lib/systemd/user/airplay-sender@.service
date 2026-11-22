@@ -10,5 +10,6 @@ Type=simple
 EnvironmentFile=%t/airplay-bridge/%i.env
 ExecStart=/usr/lib/airplay-bridge/bin/python -m airplay_bridge.sender --host ${HOST} --title ${TITLE} --fifo %t/airplay-bridge/%i.fifo
 Restart=on-failure
+RestartPreventExitStatus=3
 RestartSec=2
 Slice=session.slice

@@ -17,10 +17,12 @@ CHANNELS = 2
 SAMPLE_SIZE = 2
 FRAME = CHANNELS * SAMPLE_SIZE
 
-PREBUFFER = int(0.25 * RATE) * FRAME
-# more than this queued means the writer runs faster than we send: drop the excess
-MAX_BUFFER = int(0.75 * RATE) * FRAME
+BUFFER = int(0.25 * RATE)
+SMOOTHING = 0.005
+DEADBAND = int(0.01 * RATE)
+SKIP_AHEAD = int(0.1 * RATE)
 LIVE_DURATION = 24 * 60 * 60
+PASSWORD_REQUIRED = 3
 
 log = logging.getLogger("airplay-sender")
 
@@ -30,9 +32,8 @@ class FifoSource(AudioSource):
         self.name = name
         self.fd = os.open(path, os.O_RDWR | os.O_NONBLOCK)
         self.buf = bytearray()
-        self.primed = False
-        self.underruns = 0
-        self.trimmed = 0
+        self.level = None
+        self.underruns = self.skips = self.dropped = self.repeated = 0
         asyncio.get_running_loop().add_reader(self.fd, self._read)
 
     def _read(self):
@@ -41,34 +42,49 @@ class FifoSource(AudioSource):
                 self.buf += chunk
         except BlockingIOError:
             pass
-        if len(self.buf) > MAX_BUFFER:
-            drop = (len(self.buf) - PREBUFFER) // FRAME * FRAME
-            del self.buf[:drop]
-            self.trimmed += drop // FRAME
-            log.info("trimmed %d frames (%d total)", drop // FRAME, self.trimmed)
 
     async def readframes(self, nframes):
-        # never block: pyatv paces packets from the first one, and anything late is
-        # dropped by the speaker
         size = nframes * FRAME
-        if not self.primed:
-            if len(self.buf) < PREBUFFER:
+        buffered = len(self.buf) // FRAME
+        if self.level is None:
+            if buffered < BUFFER:
                 return bytes(size)
-            self.primed = True
-        if len(self.buf) < size:
+            self.level = buffered
+        if buffered < nframes:
             self.underruns += 1
-            self.primed = False
+            self.level = None
             out = bytes(self.buf) + bytes(size - len(self.buf))
             self.buf.clear()
         else:
-            out = bytes(self.buf[:size])
-            del self.buf[:size]
-        # pyatv sends samples big-endian, despite AudioSource's docstring
-        # (its own sources byteswap the same way)
+            out = self.consume(buffered, nframes)
         samples = array.array("h", out)
         if sys.byteorder == "little":
             samples.byteswap()
         return samples.tobytes()
+
+    def consume(self, buffered, nframes):
+        self.level += SMOOTHING * (buffered - self.level)
+        error = self.level - BUFFER
+        if error > SKIP_AHEAD:
+            self.skips += 1
+            self.level = BUFFER
+            log.info("buffer %.0f ms over target, skipping ahead", error / RATE * 1000)
+            take = buffered - BUFFER + nframes
+        elif error > DEADBAND:
+            self.dropped += 1
+            take = nframes + 1
+        elif error < -DEADBAND:
+            self.repeated += 1
+            take = nframes - 1
+        else:
+            take = nframes
+        take = min(take, buffered) * FRAME
+        chunk = bytes(self.buf[:take])
+        del self.buf[:take]
+        size = nframes * FRAME
+        if len(chunk) >= size:
+            return chunk[len(chunk) - size:]
+        return chunk + chunk[-FRAME:] * ((size - len(chunk)) // FRAME)
 
     async def close(self):
         if self.fd is None:
@@ -94,7 +110,7 @@ class FifoSource(AudioSource):
 
     @property
     def duration(self):
-        return LIVE_DURATION # duration of 0 makes it finish immediately
+        return LIVE_DURATION
 
 
 _open_source = raop.open_source
@@ -117,9 +133,12 @@ async def find(host, timeout):
 
 
 async def run(args):
-    source = FifoSource(args.fifo, args.title)
     conf = await find(args.host, args.scan_timeout)
-    source.name = source.name or conf.name
+    if conf.get_service(Protocol.RAOP).requires_password:
+        log.error("%s requires a password, which isn't supported: turn it off in its AirPlay settings",
+                  conf.name)
+        return PASSWORD_REQUIRED
+    source = FifoSource(args.fifo, args.title or conf.name)
     log.info("connecting to %s (%s)", conf.name, args.host)
     atv = await pyatv.connect(conf, asyncio.get_running_loop(), protocol=Protocol.RAOP)
     if args.volume is not None:
@@ -132,7 +151,8 @@ async def run(args):
     stopped = asyncio.ensure_future(stop.wait())
     await asyncio.wait([stream, stopped], return_when=asyncio.FIRST_COMPLETED)
 
-    log.info("stopping (underruns %d, trimmed %d frames)", source.underruns, source.trimmed)
+    log.info("stopping (underruns %d, skipped ahead %d times, dropped %d and repeated %d frames)",
+             source.underruns, source.skips, source.dropped, source.repeated)
     stream.cancel()
     try:
         await stream
@@ -145,7 +165,7 @@ async def run(args):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description="Stream a PipeWire pipe sink to an AirPlay speaker")
     parser.add_argument("--host", required=True, help="speaker address")
     parser.add_argument("--fifo", required=True, help="FIFO the pipe sink writes into")
     parser.add_argument("--title", help="track title shown on the speaker")

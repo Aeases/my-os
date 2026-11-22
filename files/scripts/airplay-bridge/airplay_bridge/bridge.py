@@ -14,6 +14,9 @@ RESYNC_SECONDS = 5
 BROWSE_TIMEOUT_SECONDS = 5
 GONE_GRACE_SECONDS = 60
 IDLE_STOP_SECONDS = 15
+# Browsers hold video back by the latency the sink reports, so this is the real delay:
+# pyatv's 1.5 s ((22050 + 44100) / 44100), the sender's 0.25 s BUFFER, and ~0.07 s in the speaker.
+LATENCY_SECONDS = float(os.environ.get("AIRPLAY_LATENCY", 1.5 + 0.25 + 0.07))
 
 log = logging.getLogger("airplay-bridge")
 
@@ -50,10 +53,10 @@ class Speaker:
 
 class Bridge:
     def __init__(self):
-        self.speakers = {}  # ident -> Speaker
+        self.speakers = {}
         self.running = set()
         self.idle_since = {}
-        self.adopted = {}  # key -> first seen, for sinks from an earlier run
+        self.procs = {}
         self.local_host = socket.gethostname().split(".")[0].lower() + ".local"
 
     def keys(self):
@@ -65,8 +68,6 @@ class Bridge:
         if key in taken and taken[key] is not speaker:
             key = f"{key}-{slug(speaker.ident)[-4:]}"
         speaker.key = key
-
-    # discovery
 
     def on_browse(self, line):
         fields = line.rstrip("\n").split(";")
@@ -100,13 +101,11 @@ class Bridge:
         for line in out.splitlines():
             self.on_browse(line)
 
-    # sinks
-
-    def fifo(self, key):
-        return os.path.join(RUNTIME_DIR, f"{key}.fifo")
+    def path(self, key, ext):
+        return os.path.join(RUNTIME_DIR, f"{key}.{ext}")
 
     def write_env(self, speaker):
-        path = os.path.join(RUNTIME_DIR, f"{speaker.key}.env")
+        path = self.path(speaker.key, "env")
         text = f"HOST={speaker.host}\nTITLE={speaker.name}\n"
         try:
             with open(path) as f:
@@ -118,49 +117,103 @@ class Bridge:
             f.write(text)
         os.replace(path + ".tmp", path)
 
-    async def our_sinks(self):
+    async def sink_states(self):
         sinks = json.loads(await run("pactl", "-f", "json", "list", "sinks"))
-        return {s["name"][len(SINK_PREFIX):]: s for s in sinks if s["name"].startswith(SINK_PREFIX)}
+        return {s["name"][len(SINK_PREFIX):]: s["state"] for s in sinks if s["name"].startswith(SINK_PREFIX)}
 
-    async def load_sink(self, speaker):
-        description = speaker.name.replace('"', "’").replace("'", "’")
-        await run("pactl", "load-module", "module-pipe-sink",
-                  f"file={self.fifo(speaker.key)}", f"sink_name={SINK_PREFIX}{speaker.key}",
-                  "format=s16le", "rate=44100", "channels=2",
-                  f"sink_properties=\"device.description='{description}' device.icon_name='audio-speakers'\"")
-        log.info("added output for %s", speaker.name)
+    def conf(self, key, name):
+        delay = (f"config = {{ max-delay = {LATENCY_SECONDS} latency = {LATENCY_SECONDS} }} "
+                 'control = { "Delay (s)" = 0.0 }')
+        return f"""context.spa-libs = {{
+  audio.convert.* = audioconvert/libspa-audioconvert
+  support.*       = support/libspa-support
+}}
+context.modules = [
+  {{ name = libpipewire-module-rt flags = [ ifexists nofail ] }}
+  {{ name = libpipewire-module-protocol-native }}
+  {{ name = libpipewire-module-client-node }}
+  {{ name = libpipewire-module-adapter }}
+  {{ name = libpipewire-module-pipe-tunnel
+    args = {{
+      tunnel.mode = sink
+      pipe.filename = {json.dumps(self.path(key, "fifo"))}
+      audio.format = S16LE
+      audio.rate = 44100
+      audio.channels = 2
+      audio.position = [ FL FR ]
+      stream.props = {{
+        node.name = "{SINK_PREFIX}{key}.pipe"
+        media.class = Audio/Sink/Internal
+      }}
+    }}
+  }}
+  {{ name = libpipewire-module-filter-chain
+    args = {{
+      node.description = {json.dumps(name)}
+      audio.channels = 2
+      audio.position = [ FL FR ]
+      filter.graph = {{
+        nodes = [
+          {{ type = builtin name = left label = delay {delay} }}
+          {{ type = builtin name = right label = delay {delay} }}
+        ]
+        inputs = [ "left:In" "right:In" ]
+        outputs = [ "left:Out" "right:Out" ]
+      }}
+      capture.props = {{
+        node.name = "{SINK_PREFIX}{key}"
+        media.class = Audio/Sink
+        device.icon-name = audio-speakers
+      }}
+      playback.props = {{
+        node.name = "{SINK_PREFIX}{key}.out"
+        media.class = "Stream/Output/Audio/Internal"
+        node.passive = true
+        target.object = "{SINK_PREFIX}{key}.pipe"
+        node.dont-reconnect = true
+        stream.dont-remix = true
+      }}
+    }}
+  }}
+]
+"""
 
-    async def unload_sink(self, key, sink):
+    async def start(self, key, name):
+        proc = self.procs.get(key)
+        if proc:
+            if proc.returncode is None:
+                return
+            log.warning("output for %s exited (%s), restarting", name, proc.returncode)
+            await self.stop_sender(key)
+        with open(self.path(key, "conf"), "w") as f:
+            f.write(self.conf(key, name))
+        self.procs[key] = await asyncio.create_subprocess_exec("pipewire", "-c", self.path(key, "conf"))
+        if not proc:
+            log.info("added output for %s (%.2f s latency)", name, LATENCY_SECONDS)
+
+    async def remove(self, key):
         await self.stop_sender(key)
-        await run("pactl", "unload-module", str(sink["owner_module"]), check=False)
-        for path in (self.fifo(key), os.path.join(RUNTIME_DIR, f"{key}.env")):
+        proc = self.procs.pop(key, None)
+        if proc and proc.returncode is None:
+            proc.terminate()
+            await proc.wait()
+        for ext in ("fifo", "env", "conf"):
             try:
-                os.unlink(path)
+                os.unlink(self.path(key, ext))
             except FileNotFoundError:
                 pass
         log.info("removed output %s", key)
 
     async def resync(self):
         now = time.monotonic()
-        sinks = await self.our_sinks()
-        keys = self.keys()
-        for key, speaker in keys.items():
-            if key not in sinks:
-                await self.load_sink(speaker)
-        for key, sink in sinks.items():
-            speaker = keys.get(key)
-            if speaker is None:
-                first = self.adopted.setdefault(key, now)
-                if now - first > GONE_GRACE_SECONDS:
-                    await self.unload_sink(key, sink)
-                    self.adopted.pop(key)
-            elif now - speaker.last_seen > GONE_GRACE_SECONDS:
+        for key, speaker in self.keys().items():
+            if now - speaker.last_seen > GONE_GRACE_SECONDS:
                 log.info("%s is gone", speaker.name)
-                await self.unload_sink(key, sink)
+                await self.remove(key)
                 del self.speakers[speaker.ident]
+            else:
+                await self.start(key, speaker.name)
         await self.follow_sinks()
-
-    # senders
 
     async def start_sender(self, key):
         log.info("%s started playing", key)
@@ -174,10 +227,10 @@ class Bridge:
     async def follow_sinks(self):
         now = time.monotonic()
         keys = self.keys()
-        for key, sink in (await self.our_sinks()).items():
+        for key, state in (await self.sink_states()).items():
             if key not in keys:
                 continue
-            if sink["state"] == "RUNNING":
+            if state == "RUNNING":
                 self.idle_since.pop(key, None)
                 if key not in self.running:
                     self.running.add(key)
@@ -202,8 +255,8 @@ class Bridge:
             await self.resync()
 
     async def shutdown(self):
-        for key, sink in (await self.our_sinks()).items():
-            await self.unload_sink(key, sink)
+        for key in list(self.procs):
+            await self.remove(key)
 
 
 async def main_async():

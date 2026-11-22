@@ -49,6 +49,15 @@ modules:
   - type: dnf
     repos:
       cleanup: true
+      copr:
+        - imput/helium
+    install:
+      packages:
+        - helium-bin
+
+  - type: dnf
+    repos:
+      cleanup: true
       files:
         - terra.repo # files/dnf/terra.repo
     install:
@@ -56,3 +65,4 @@ modules:
         - keyd
         - awww
         - python3-waypaper
+        - discord
