@@ -18,11 +18,6 @@ modules:
       - zsh-plugins.sh # bake the skel .zshrc's plugins into /usr/share/zsh/plugins
       - nautilus-open-any-terminal.sh # Nautilus "Open in Terminal" -> kitty
 
-  - type: brew
-    nofile-limits: true
-    brew-analytics: false
-    # dev tools: /usr/share/aeases-os/Brewfile, installed per user by `dev-setup`
-
   - type: files
     files:
       - source: system

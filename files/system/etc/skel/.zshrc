@@ -14,9 +14,6 @@ setopt SHARE_HISTORY
 unsetopt correct_all BEEP # Disable Autocorrect
 
 # DIV: > Plugin loading <
-# Plugins load from a local copy when this machine has one (baked into the
-# aeases-os image, or a distro package), and are fetched with zinit otherwise,
-# so this file works unchanged on any machine.
 _plugin_dirs=(/usr/share/zsh/plugins /usr/share)
 
 # _plugin_path <name> <file>: set REPLY to a local copy of the plugin's file
@@ -43,8 +40,8 @@ load_plugin() {
   zinit light $1
 }
 
-# A local zsh-completions has to be on fpath before compinit
-_plugin_path zsh-completions src && fpath=($REPLY $fpath)
+# add zsh completions to fpath before compinit
+_plugin_path zsh-completions src && fpath=($REPLY $fpath) || load_plugin zsh-users/zsh-completions zsh-completions.plugin.zsh
 
 # DIV: > Compinit Setup <
 autoload -Uz compinit
@@ -52,14 +49,7 @@ zstyle ':completion:*' menu select # Tab goes into the list of options.
 zstyle ':completion:*' list-colors ${(s.:.)LS_COLORS} # Color-coded completions
 zmodload zsh/complist
 
-# only runs the full compinit once every 24hrs. uses cached compinit otherwise.
-# needs EXTENDED_GLOB for (#qN.mh+24) to work.
-setopt EXTENDED_GLOB
-if [[ -n "${HOME}/.zcompdump"(#qN.mh+24) ]]; then
-  compinit
-else
-  compinit -C
-fi
+compinit
 _comp_options+=(globdots) # Ensure hidden files are listed in completions
 zle_highlight=('paste:none') # Disable highlighting pasted text
 
@@ -94,9 +84,10 @@ function yazicd() {
 }
 bindkey -s '^[o' 'yazicd\n'
 
-# eza/bat in place of ls/cat, where they're installed
+# Conditionals
 (( $+commands[eza] )) && alias ls="eza --icons=auto"
 (( $+commands[bat] )) && alias cat="bat -pp"
+(( $+commands[mise] )) && eval "$(mise activate zsh)"
 
 [[ -o login ]] || [[ ! -r "${HOME}/.zprofile" ]] || source "${HOME}/.zprofile"
 
@@ -106,9 +97,7 @@ bindkey -s '^[o' 'yazicd\n'
 load_plugin romkatv/powerlevel10k powerlevel10k.zsh-theme
 load_plugin jeffreytse/zsh-vi-mode zsh-vi-mode.plugin.zsh
 load_plugin zdharma-continuum/history-search-multi-word history-search-multi-word.plugin.zsh
-_plugin_path zsh-completions src || load_plugin zsh-users/zsh-completions zsh-completions.plugin.zsh
 load_plugin hlissner/zsh-autopair autopair.zsh
-#load_plugin marlonrichert/zsh-autocomplete zsh-autocomplete.plugin.zsh
 load_plugin zsh-users/zsh-autosuggestions zsh-autosuggestions.zsh
 export ZSH_AUTOSUGGEST_STRATEGY=(history completion)
 export ZSH_AUTOSUGGEST_HISTORY_IGNORE="cd *|ls *|zd *|xdg-open *|nautilus *|open *"
@@ -120,24 +109,6 @@ if _plugin_path fast-syntax-highlighting share/free_theme.zsh; then
   [[ -e $FAST_WORK_DIR/secondary_theme.zsh ]] || { mkdir -p "$FAST_WORK_DIR" && cp $REPLY "$FAST_WORK_DIR/secondary_theme.zsh" }
 fi
 load_plugin zdharma-continuum/fast-syntax-highlighting fast-syntax-highlighting.plugin.zsh
-
-# Only where conda is installed
-if [[ -x /opt/miniconda3/bin/conda ]]; then
-# >>> conda initialize >>>
-# !! Contents within this block are managed by 'conda init' !!
-__conda_setup="$('/opt/miniconda3/bin/conda' 'shell.zsh' 'hook' 2> /dev/null)"
-if [ $? -eq 0 ]; then
-    eval "$__conda_setup"
-else
-    if [ -f "/opt/miniconda3/etc/profile.d/conda.sh" ]; then
-        . "/opt/miniconda3/etc/profile.d/conda.sh"
-    else
-        export PATH="/opt/miniconda3/bin:$PATH"
-    fi
-fi
-unset __conda_setup
-# <<< conda initialize <<<
-fi
 
 # To customize prompt, run `p10k configure` or edit ~/.p10k.zsh.
 [[ ! -f ~/.p10k.zsh ]] || source ~/.p10k.zsh

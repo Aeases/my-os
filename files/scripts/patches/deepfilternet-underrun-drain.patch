@@ -1,5 +1,5 @@
 diff --git a/Cargo.lock b/Cargo.lock
-index 48eb89c..f3e18b5 100644
+index 48eb89ca..f3e18b54 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
 @@ -1073,9 +1073,12 @@ dependencies = [
@@ -83,19 +83,69 @@ index 48eb89c..f3e18b5 100644
  ]
  
 diff --git a/ladspa/src/lib.rs b/ladspa/src/lib.rs
-index baca9c5..2cdf330 100644
+index baca9c58..faf02515 100644
 --- a/ladspa/src/lib.rs
 +++ b/ladspa/src/lib.rs
-@@ -461,7 +461,7 @@ impl Plugin for DfPlugin {
-         } else if self.t_proc_change > 10 * self.sr / self.frame_size
-             && rtf < 0.5
+@@ -57,6 +57,7 @@ struct DfPlugin {
+     frame_size: usize,
+     proc_delay: usize,
+     t_proc_change: usize,
++    min_slack: usize,
+     sleep_duration: Duration,
+     control_hist: DfControlHistory,
+     _h: JoinHandle<()>, // Worker thread handle
+@@ -246,6 +247,7 @@ fn get_new_df(channels: usize) -> impl Fn(&PluginDescriptor, u64) -> DfPlugin {
+             frame_size,
+             proc_delay,
+             t_proc_change: 0,
++            min_slack: usize::MAX,
+             sleep_duration,
+             control_hist: hist,
+             _h: worker_handle,
+@@ -416,6 +418,7 @@ impl Plugin for DfPlugin {
+             }
+         }
+ 
++        let mut waited = false;
+         'outer: loop {
+             {
+                 let o_q = &mut self.o_rx.lock().unwrap();
+@@ -425,9 +428,12 @@ impl Plugin for DfPlugin {
+                             *o = o_q_ch.pop_front().unwrap();
+                         }
+                     }
++                    let slack = if waited { 0 } else { o_q[0].len() };
++                    self.min_slack = self.min_slack.min(slack);
+                     break 'outer;
+                 }
+             }
++            waited = true;
+             sleep(self.sleep_duration);
+         }
+ 
+@@ -448,6 +454,7 @@ impl Plugin for DfPlugin {
+             }
+             self.proc_delay += self.frame_size;
+             self.t_proc_change = 0;
++            self.min_slack = usize::MAX;
+             log::info!(
+                 "DF {} | Increasing processing latency to {:.1}ms",
+                 self.id,
+@@ -458,10 +465,10 @@ impl Plugin for DfPlugin {
+                     o_ch.push_back(0f32)
+                 }
+             }
+-        } else if self.t_proc_change > 10 * self.sr / self.frame_size
+-            && rtf < 0.5
++        } else if self.t_proc_change > 10 * self.sr
++            && self.min_slack >= self.frame_size
              && self.proc_delay
 -                >= self.frame_size * (1 + self.control_hist.min_buffer_frames as usize)
 +                >= self.frame_size * (2 + self.control_hist.min_buffer_frames as usize)
          {
              // Reduce delay again
              let dropped_samples = {
-@@ -469,15 +469,15 @@ impl Plugin for DfPlugin {
+@@ -469,15 +476,16 @@ impl Plugin for DfPlugin {
                  if o_q[0].len() < self.frame_size {
                      false
                  } else {
@@ -110,7 +160,17 @@ index baca9c5..2cdf330 100644
              if dropped_samples {
                  self.proc_delay -= self.frame_size;
 -                self.t_proc_change = 0;
-+                self.t_proc_change = 9 * self.sr / self.frame_size;
++                self.t_proc_change = 9 * self.sr;
++                self.min_slack = usize::MAX;
                  log::info!(
                      "DF {} | Decreasing processing latency to {:.1}ms",
                      self.id,
+@@ -485,7 +493,7 @@ impl Plugin for DfPlugin {
+                 );
+             }
+         }
+-        self.t_proc_change += 1;
++        self.t_proc_change += sample_count;
+     }
+ }
+ 

@@ -1,0 +1,67 @@
+diff --git a/src/dbus/bluetooth/bluetooth_service.cpp b/src/dbus/bluetooth/bluetooth_service.cpp
+index 86096c4df..92f46a522 100644
+--- a/src/dbus/bluetooth/bluetooth_service.cpp
++++ b/src/dbus/bluetooth/bluetooth_service.cpp
+@@ -268,6 +268,8 @@ struct BluetoothService::Impl {
+   std::unique_ptr<sdbus::IProxy> adapter;
+   std::unordered_map<std::string, std::unique_ptr<sdbus::IProxy>> objectProxies;
+   std::string adapterPath;
++  bool discoveryStartPending = false;
++  bool stopAfterStart = false;
+ 
+   Impl(BluetoothService& s, SystemBus& b) : self(s), bus(b) {}
+ 
+@@ -413,6 +415,8 @@ struct BluetoothService::Impl {
+ 
+   void adoptAdapter(const sdbus::ObjectPath& path, const InterfaceProps& props) {
+     adapterPath = path;
++    discoveryStartPending = false;
++    stopAfterStart = false;
+     try {
+       adapter = sdbus::createProxy(bus.connection(), kBluezBusName, path);
+     } catch (const sdbus::Error& e) {
+@@ -679,15 +683,25 @@ void BluetoothService::startDiscovery() {
+   if (m_impl->adapter == nullptr) {
+     return;
+   }
++  m_impl->stopAfterStart = false;
++  if (m_impl->discoveryStartPending) {
++    return;
++  }
+   try {
++    m_impl->discoveryStartPending = true;
+     m_impl->adapter->callMethodAsync("StartDiscovery")
+         .onInterface(kAdapterInterface)
+-        .uponReplyInvoke([](std::optional<sdbus::Error> err) {
++        .uponReplyInvoke([this](std::optional<sdbus::Error> err) {
++          m_impl->discoveryStartPending = false;
+           if (err.has_value()) {
+             kLog.warn("StartDiscovery failed: {}", err->what());
+           }
++          if (std::exchange(m_impl->stopAfterStart, false)) {
++            stopDiscovery();
++          }
+         });
+   } catch (const sdbus::Error& e) {
++    m_impl->discoveryStartPending = false;
+     kLog.warn("StartDiscovery dispatch failed: {}", e.what());
+   }
+ }
+@@ -696,12 +710,16 @@ void BluetoothService::stopDiscovery() {
+   if (m_impl->adapter == nullptr) {
+     return;
+   }
++  if (m_impl->discoveryStartPending) {
++    m_impl->stopAfterStart = true;
++    return;
++  }
+   try {
+     m_impl->adapter->callMethodAsync("StopDiscovery")
+         .onInterface(kAdapterInterface)
+         .uponReplyInvoke([](std::optional<sdbus::Error> err) {
+           if (err.has_value()) {
+-            kLog.debug("StopDiscovery failed: {}", err->what());
++            kLog.warn("StopDiscovery failed: {}", err->what());
+           }
+         });
+   } catch (const sdbus::Error& e) {

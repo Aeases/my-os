@@ -72,6 +72,7 @@ git -C noctalia fetch --quiet --depth 1 https://github.com/noctalia-dev/noctalia
         b66af583a003a492b63e4c6fa6585a19e42bb094
 git -C noctalia checkout --quiet FETCH_HEAD
 git -C noctalia apply "$PATCHES/noctalia-local.patch"
+git -C noctalia apply "$PATCHES/noctalia-bt-discovery-stop.patch"
 meson setup noctalia/build noctalia --prefix=/usr --buildtype=release -Dtests=disabled
 meson compile -C noctalia/build
 DESTDIR="$OUT" meson install -C noctalia/build
